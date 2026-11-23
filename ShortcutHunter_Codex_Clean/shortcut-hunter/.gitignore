@@ -1,0 +1,56 @@
+# Dependencies and generated outputs
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+coverage/
+.pytest_cache/
+playwright-report/
+test-results/
+
+# Secrets and local runtime data
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+storage/
+uploads/
+reports/
+artifacts/
+*.log
+
+# Local Codex / agent configuration — NEVER commit
+AGENTS.md
+**/AGENTS.md
+.codex/
+**/.codex/
+.agents/
+**/.agents/
+.claude/
+**/.claude/
+.cursor/
+**/.cursor/
+.windsurf/
+**/.windsurf/
+.aider*
+.mcp.json
+**/.mcp.json
+prompts/
+.codex-prompts/
+local-codex/
+.agent/
+**/.agent/
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local planning notes (not application docs)
+LOCAL_NOTES.md

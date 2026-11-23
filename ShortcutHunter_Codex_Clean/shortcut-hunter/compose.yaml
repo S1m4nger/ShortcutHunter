@@ -1,0 +1,75 @@
+services:
+  auditor:
+    build: ./services/auditor
+    expose:
+      - "8000"
+    networks:
+      - audit
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 768m
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./services/api
+      additional_contexts:
+        demo: service:auditor
+    environment:
+      API_BIND: 0.0.0.0
+      API_PORT: "8080"
+      AUDITOR_URL: http://auditor:8000
+      DEMO_DIR: /demo
+      DATA_DIR: /storage
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-10}
+      AUDIT_TIMEOUT_SECONDS: ${AUDIT_TIMEOUT_SECONDS:-120}
+    volumes:
+      - data:/storage
+    networks:
+      - app
+      - audit
+    depends_on:
+      auditor:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: ./apps/web
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
+    networks:
+      - app
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+networks:
+  app: {}
+  audit:
+    internal: true
+
+volumes:
+  data: {}

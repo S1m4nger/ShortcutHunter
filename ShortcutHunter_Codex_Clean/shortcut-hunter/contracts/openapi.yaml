@@ -1,0 +1,266 @@
+openapi: 3.1.0
+info:
+  title: ShortcutHunter API
+  version: 1.0.0
+servers:
+  - url: /
+paths:
+  /api/v1/health:
+    get:
+      summary: Check API storage availability
+      responses:
+        '200':
+          description: API storage is available
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/datasets:
+    post:
+      summary: Upload a labeled evaluation CSV
+      requestBody:
+        $ref: '#/components/requestBodies/File'
+      responses:
+        '201':
+          description: Dataset ID, file name, row count, column metadata and preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/models:
+    post:
+      summary: Upload a trained ONNX classifier
+      requestBody:
+        $ref: '#/components/requestBodies/File'
+      responses:
+        '201':
+          description: Model ID, file name and inspected tensor signature
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model_id, filename, inputs, outputs]
+                properties:
+                  model_id: {type: string}
+                  filename: {type: string}
+                  inputs: {type: array, items: {$ref: '#/components/schemas/Tensor'}}
+                  outputs: {type: array, items: {$ref: '#/components/schemas/Tensor'}}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/demo-scenarios:
+    get:
+      summary: List bundled examples
+      responses:
+        '200':
+          description: Bundled examples
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, title, description]
+                  properties:
+                    id: {type: string}
+                    title: {type: string}
+                    description: {type: string}
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/audits:
+    post:
+      summary: Queue an audit of a trained model
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [scenario_id]
+                  properties:
+                    scenario_id: {type: string}
+                - $ref: '#/components/schemas/AuditRequest'
+      responses:
+        '202':
+          description: Audit queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Audit'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/audits/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AuditID'
+    get:
+      summary: Get job status and completed results
+      responses:
+        '200':
+          description: Audit status and any results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Audit'
+        default:
+          $ref: '#/components/responses/Error'
+  /api/v1/audits/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/AuditID'
+    get:
+      summary: Download the versioned report
+      responses:
+        '200':
+          description: Versioned audit report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version, audit_id, results]
+                properties:
+                  schema_version: {type: integer, const: 1}
+                  audit_id: {type: string}
+                  results: {$ref: '#/components/schemas/Results'}
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  parameters:
+    AuditID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+  requestBodies:
+    File:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file]
+            properties:
+              file: {type: string, format: binary}
+  responses:
+    Error:
+      description: Request failed
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message, request_id]
+                properties:
+                  code: {type: string}
+                  message: {type: string}
+                  request_id: {type: string}
+  schemas:
+    Tensor:
+      type: object
+      required: [name, type, shape]
+      properties:
+        name: {type: string}
+        type: {type: string}
+        shape: {type: array, items: {type: [string, integer, 'null']}}
+    Dataset:
+      type: object
+      required: [dataset_id, filename, rows, columns, preview]
+      properties:
+        dataset_id: {type: string}
+        filename: {type: string}
+        rows: {type: integer}
+        columns:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              dtype: {type: string}
+              missing_rate: {type: number}
+        preview:
+          type: array
+          items: {type: array, items: {type: string}}
+    AuditRequest:
+      type: object
+      additionalProperties: false
+      required: [model_id, evaluation_dataset_id, target, feature_columns, label_output]
+      properties:
+        model_id: {type: string}
+        evaluation_dataset_id: {type: string}
+        shifted_dataset_id: {type: string}
+        target: {type: string}
+        feature_columns: {type: array, items: {type: string}, minItems: 1, uniqueItems: true}
+        label_output: {type: string}
+        group_columns: {type: array, items: {type: string}, uniqueItems: true}
+        unavailable_at_prediction: {type: array, items: {type: string}, uniqueItems: true}
+        evaluation_provenance: {type: string, enum: [held_out, seen_in_training, unknown], default: unknown}
+        seed: {type: integer, minimum: 0, maximum: 4294967295, default: 42}
+    Audit:
+      type: object
+      required: [audit_id, status]
+      properties:
+        audit_id: {type: string}
+        status: {type: string, enum: [queued, running, completed, failed, timed_out]}
+        progress: {type: integer, minimum: 0, maximum: 100}
+        results: {$ref: '#/components/schemas/Results'}
+        error: {type: object}
+    Results:
+      type: object
+      required: [model, input_mapping, baseline, checks, limitations, thresholds]
+      properties:
+        model:
+          type: object
+          required: [sha256]
+          properties:
+            sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        input_mapping: {type: object}
+        baseline: {$ref: '#/components/schemas/Metrics'}
+        shifted: {$ref: '#/components/schemas/Metrics'}
+        limitations: {type: array, items: {type: string}}
+        thresholds: {type: object, additionalProperties: {type: number}}
+        checks:
+          type: object
+          required: [data_leakage, shortcut_learning, distribution_shift, hidden_failures]
+          properties:
+            data_leakage: {$ref: '#/components/schemas/Check'}
+            shortcut_learning: {$ref: '#/components/schemas/Check'}
+            distribution_shift: {$ref: '#/components/schemas/Check'}
+            hidden_failures: {$ref: '#/components/schemas/Check'}
+    Metrics:
+      type: object
+      required: [rows, accuracy, balanced_accuracy, f1_macro, class_counts, confusion_matrix, labels]
+      properties:
+        rows: {type: integer}
+        accuracy: {type: number, minimum: 0, maximum: 1}
+        balanced_accuracy: {type: [number, 'null'], minimum: 0, maximum: 1}
+        f1_macro: {type: [number, 'null'], minimum: 0, maximum: 1}
+        class_counts: {type: object, additionalProperties: {type: integer}}
+        confusion_matrix:
+          type: array
+          items: {type: array, items: {type: integer}}
+        labels: {type: array, items: {type: string}}
+    Check:
+      type: object
+      required: [status, findings]
+      properties:
+        status: {type: string, enum: [assessed, not_assessed]}
+        reason: {type: string}
+        findings:
+          type: array
+          items:
+            type: object
+            required: [title, severity, experiment, caveats]
+            properties:
+              title: {type: string}
+              severity: {type: string, enum: [high, medium, low]}
+              experiment: {type: string}
+              caveats: {type: array, items: {type: string}}
+              feature: {type: string}
+              cohort: {type: string}
+              baseline: {$ref: '#/components/schemas/Metrics'}
+              comparison: {$ref: '#/components/schemas/Metrics'}
+              delta_pp: {type: [number, 'null']}
