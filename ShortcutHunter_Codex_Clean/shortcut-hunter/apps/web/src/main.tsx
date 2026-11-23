@@ -13,43 +13,27 @@ function Overview({ navigate }: { navigate: (page: Page) => void }) {
       <section className="hero">
         <div className="hero-copy">
           <h1>Find the failures your score hides.</h1>
-          <p className="hero-description">Audit a trained classifier and see which features drive its predictions, how it handles new data, and where its errors are concentrated.</p>
+          <p className="hero-description">See which features drive your model’s predictions, how its performance shifts, and where errors concentrate.</p>
           <div className="button-row">
             <button className="button primary" type="button" onClick={() => navigate('setup')}>Audit a trained model</button>
-            <button className="button secondary" type="button" onClick={() => navigate('demo')}><span className="play-mark" aria-hidden="true" />Try live demo</button>
+            <button className="button secondary" type="button" onClick={() => navigate('demo')}>Try live demo</button>
           </div>
         </div>
-        <figure className="hero-workflow">
-          <figcaption>How the audit works</figcaption>
+        <section className="hero-workflow" aria-labelledby="workflow-heading">
+          <h2 id="workflow-heading">How the audit works</h2>
           <ol className="workflow">
-            <li className="workflow-inputs">
-              <div className="workflow-node">
-                <span className="workflow-format">ONNX</span>
-                <strong>Trained model</strong>
-              </div>
-              <div className="workflow-node">
-                <span className="workflow-format">CSV</span>
-                <strong>Evaluation data</strong>
-              </div>
-            </li>
-            <li className="workflow-node workflow-experiment">
-              <span className="workflow-symbol" aria-hidden="true"><i /><i /><i /></span>
-              <div><strong>Controlled experiments</strong><small>Re-score the same model</small></div>
-            </li>
-            <li className="workflow-node workflow-output">
-              <span className="workflow-symbol report-symbol" aria-hidden="true"><i /><i /><i /></span>
-              <div><strong>Evidence report</strong><small>Scores, findings and limitations</small></div>
-            </li>
+            <li><strong>Upload your inputs</strong><span>An ONNX model and labeled CSV</span></li>
+            <li><strong>Run controlled experiments</strong><span>Re-score the same model under different conditions</span></li>
+            <li><strong>Review the evidence</strong><span>Compare scores and inspect findings</span></li>
           </ol>
-        </figure>
+        </section>
       </section>
 
       <section className="overview-checks">
         <div className="section-heading"><h2>What the audit checks</h2></div>
         <div className="check-grid">
-          {Object.values(checks).map(({ label, description, mark }) => (
-            <article className="summary-card" key={label}>
-              <span className="check-icon" aria-hidden="true">{mark}</span>
+          {Object.values(checks).map(({ label, description }) => (
+            <article className="overview-check" key={label}>
               <h3>{label}</h3><p>{description}</p>
             </article>
           ))}
@@ -91,7 +75,7 @@ function Demo({ start, busy }: { start: (id: string) => Promise<void>; busy: boo
         {scenarios.map((scenario) => (
           <section className="panel demo-card" key={scenario.id}>
             <div><h2>{scenario.title}</h2><p>{scenario.description}</p></div>
-            <button className="button primary" type="button" disabled={busy} onClick={() => void start(scenario.id)}>Run {scenario.title} <span aria-hidden="true">→</span></button>
+            <button className="button primary" type="button" disabled={busy} onClick={() => void start(scenario.id)}>Run {scenario.title}</button>
           </section>
         ))}
       </div>
@@ -207,12 +191,12 @@ function App() {
     }
   }
 
-  const navigation: { page: Page; label: string; icon: string }[] = [
-    { page: 'overview', label: 'Overview', icon: '⌂' },
-    { page: 'setup', label: 'New audit', icon: '⊕' },
-    { page: 'demo', label: 'Live demo', icon: '▷' },
-    ...(audit ? [{ page: 'audit' as const, label: 'Current audit', icon: '≡' }] : []),
-    { page: 'help', label: 'Audit guide', icon: '?' },
+  const navigation: { page: Page; label: string }[] = [
+    { page: 'overview', label: 'Overview' },
+    { page: 'setup', label: 'New audit' },
+    { page: 'demo', label: 'Live demo' },
+    ...(audit ? [{ page: 'audit' as const, label: 'Current audit' }] : []),
+    { page: 'help', label: 'Audit guide' },
   ]
 
   return (
@@ -223,13 +207,13 @@ function App() {
           <span className="brand-mark" aria-hidden="true"><span /></span><span>Shortcut<strong>Hunter</strong></span>
         </button>
         <nav aria-label="Main navigation">
-          {navigation.map(({ page: target, label, icon }) => (
+          {navigation.map(({ page: target, label }) => (
             <button type="button" key={target} onClick={() => navigate(target)} aria-current={page === target ? 'page' : undefined}>
-              <span className="nav-mark" aria-hidden="true">{icon}</span>{label}
+              {label}
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer"><span aria-hidden="true" /><span>Local CPU evaluation</span></div>
+        <p className="sidebar-footer">Local CPU evaluation</p>
       </aside>
       <main id="main-content" className="main" tabIndex={-1} ref={main}>
         {startError && <div className="panel error-panel start-error" role="alert">{startError}</div>}

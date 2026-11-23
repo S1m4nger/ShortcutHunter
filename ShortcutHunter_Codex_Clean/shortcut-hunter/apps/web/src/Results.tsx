@@ -18,13 +18,16 @@ const metricNames = {
 }
 
 const metricKeys = Object.keys(metricNames) as (keyof typeof metricNames)[]
+type Metric = keyof typeof metricNames
+type Sensitivities = NonNullable<Check['sensitivities']>
 const percent = (value: number | null | undefined) => value == null ? 'Unavailable' : `${(value * 100).toFixed(1)}%`
-const points = (value: number | null | undefined) => value == null ? 'Unavailable' : `${value > 0 ? '+' : ''}${value.toFixed(1)} pp`
+const signedPoints = new Intl.NumberFormat('en', { maximumFractionDigits: 2, signDisplay: 'exceptZero' })
+const points = (value: number | null | undefined) => value == null ? 'Unavailable' : `${signedPoints.format(value)} pp`
 
-function MetricStrip({ metrics }: { metrics: Metrics }) {
+function MetricStrip({ metrics, showBalanced }: { metrics: Metrics; showBalanced: boolean }) {
   return (
     <dl className="report-metrics">
-      {metricKeys.map((key) => (
+      {metricKeys.filter((key) => showBalanced || key !== 'balanced_accuracy').map((key) => (
         <div key={key} className={key === 'balanced_accuracy' ? 'report-metric report-metric-primary' : 'report-metric'}>
           <dt>{metricNames[key]}</dt>
           <dd>{percent(metrics[key])}</dd>
@@ -35,48 +38,67 @@ function MetricStrip({ metrics }: { metrics: Metrics }) {
   )
 }
 
+function ScoreBars({ baseline, comparison, labels, metric }: {
+  baseline: Metrics
+  comparison: Metrics
+  labels: [string, string]
+  metric: Metric
+}) {
+  return (
+    <div className="score-bars">
+      {[baseline, comparison].map((scores, index) => (
+        <div className="comparison-row" key={labels[index]}>
+          <span>{labels[index]}</span>
+          <div className="bar-track" aria-hidden="true">
+            {scores[metric] != null &&
+              <div className={index === 0 ? 'bar' : 'bar comparison-bar'} style={{ width: `${scores[metric] * 100}%` }} />}
+          </div>
+          <strong>{percent(scores[metric])}</strong>
+        </div>
+      ))}
+      <div className="score-axis" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+    </div>
+  )
+}
+
 function ShiftSummary({ baseline, shifted }: { baseline: Metrics; shifted: Metrics }) {
   const referenceScore = baseline.balanced_accuracy
   const shiftedScore = shifted.balanced_accuracy
   const delta = referenceScore == null || shiftedScore == null ? null : (shiftedScore - referenceScore) * 100
 
   return (
-    <details className="report-shift">
-      <summary>
-        <span className="report-shift-title">Compare reference and shifted datasets</span>
-        <span className="report-shift-scores">
-          <span>Reference <strong>{percent(referenceScore)}</strong></span>
-          <span>Shifted <strong>{percent(shiftedScore)}</strong></span>
-          {delta != null && (
-            <span className={delta < 0 ? 'report-negative' : undefined}>
-              Change <strong>{points(delta)}</strong>
-            </span>
-          )}
-        </span>
-      </summary>
-      <Comparison baseline={baseline} comparison={shifted} labels={['Reference', 'Shifted']} />
-    </details>
+    <div className="report-shift">
+      <figure className="shift-figure">
+        <figcaption>
+          <strong>Balanced accuracy by dataset</strong>
+          {delta != null && <span className={delta < 0 ? 'report-negative' : undefined}>Change <strong>{points(delta)}</strong></span>}
+        </figcaption>
+        <ScoreBars baseline={baseline} comparison={shifted} labels={['Reference', 'Shifted']} metric="balanced_accuracy" />
+        <p className="chart-caption">Rows evaluated: {baseline.rows.toLocaleString()} reference, {shifted.rows.toLocaleString()} shifted</p>
+      </figure>
+      <details className="preview">
+        <summary>Compare other metrics</summary>
+        <Comparison baseline={baseline} comparison={shifted} labels={['Reference', 'Shifted']} includeBalanced={false} />
+      </details>
+    </div>
   )
 }
 
-function Comparison({ baseline, comparison, labels }: { baseline: Metrics; comparison: Metrics; labels: [string, string] }) {
+function Comparison({ baseline, comparison, labels, includeBalanced = true }: {
+  baseline: Metrics
+  comparison: Metrics
+  labels: [string, string]
+  includeBalanced?: boolean
+}) {
   return (
     <div className="comparison">
-      {metricKeys.map((key) => (
+      {metricKeys.filter((key) => includeBalanced || key !== 'balanced_accuracy').map((key) => (
         <div className="comparison-metric" key={key}>
           <h4>{metricNames[key]}</h4>
-          {[baseline, comparison].map((metrics, index) => (
-            <div className="comparison-row" key={labels[index]}>
-              <span>{labels[index]}</span>
-              <div className="bar-track" aria-hidden="true">
-                <div className={index === 0 ? 'bar' : 'bar comparison-bar'} style={{ width: percent(metrics[key] ?? 0) }} />
-              </div>
-              <strong>{percent(metrics[key])}</strong>
-            </div>
-          ))}
+          <ScoreBars baseline={baseline} comparison={comparison} labels={labels} metric={key} />
         </div>
       ))}
-      <p className="muted">Rows evaluated · {labels[0]} {baseline.rows.toLocaleString()} · {labels[1]} {comparison.rows.toLocaleString()}</p>
+      {includeBalanced && <p className="chart-caption">Rows evaluated: {baseline.rows.toLocaleString()} {labels[0].toLowerCase()}, {comparison.rows.toLocaleString()} {labels[1].toLowerCase()}</p>}
     </div>
   )
 }
@@ -105,23 +127,68 @@ function FindingDetail({ finding, checkId }: { finding: Finding; checkId: CheckI
   )
 }
 
+const sensitivityMagnitude = (item: Sensitivities[number]) =>
+  Math.max(Math.abs(item.delta_pp), Math.abs(item.shifted_delta_pp ?? 0))
+
+function FeatureSensitivity({ items }: { items: Sensitivities }) {
+  const ordered = [...items].sort((a, b) => sensitivityMagnitude(b) - sensitivityMagnitude(a))
+  const featured = ordered.slice(0, 6)
+  const limit = Math.ceil(sensitivityMagnitude(ordered[0]) / 5) * 5 || 1
+  const hasShifted = items.some((item) => item.shifted_delta_pp != null)
+
+  return (
+    <details className="preview">
+      <summary>Feature sensitivity</summary>
+      <figure className="sensitivity-chart">
+        <figcaption>Change in balanced accuracy after shuffling one feature</figcaption>
+        <div className="sensitivity-axis" aria-hidden="true">
+          <span>{points(-limit)}</span><span>0</span><span>{points(limit)}</span>
+        </div>
+        <ul className="sensitivity-list">
+          {featured.map((item) => (
+            <li key={item.feature}>
+              <strong><code>{item.feature}</code></strong>
+              {(hasShifted ? [item.delta_pp, item.shifted_delta_pp] : [item.delta_pp]).map((value, index) => {
+                const label = index === 0 ? 'Reference' : 'Shifted'
+                return (
+                  <div className="sensitivity-row" key={label}>
+                    <span>{label}</span>
+                    <div className="sensitivity-track" aria-hidden="true">
+                      {value != null && <span className={value < 0 ? 'sensitivity-loss' : undefined}
+                        style={{ width: `${50 * Math.abs(value) / limit}%`, left: `${50 + 50 * Math.min(0, value) / limit}%` }} />}
+                    </div>
+                    <strong>{points(value)}</strong>
+                  </div>
+                )
+              })}
+            </li>
+          ))}
+        </ul>
+      </figure>
+      {items.length > featured.length && (
+        <details className="preview">
+          <summary>All {items.length} feature values</summary>
+          <div className="table-scroll" tabIndex={0} aria-label="All feature values" role="region">
+            <table>
+              <caption>Balanced accuracy change in percentage points</caption>
+              <thead><tr><th scope="col">Feature</th><th scope="col">Reference</th>{hasShifted && <th scope="col">Shifted</th>}</tr></thead>
+              <tbody>{ordered.map((item) => (
+                <tr key={item.feature}><th scope="row">{item.feature}</th><td>{points(item.delta_pp)}</td>{hasShifted && <td>{points(item.shifted_delta_pp)}</td>}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </details>
+  )
+}
+
 function CheckEvidence({ check }: { check: Check }) {
   const prevalence = Object.entries(check.class_prevalence_delta_pp ?? {})
   return (
     <>
       {check.sensitivities && check.sensitivities.length > 0 && (
-        <details className="preview">
-          <summary>Feature sensitivity</summary>
-          <div className="table-scroll" tabIndex={0} aria-label="Feature sensitivity" role="region">
-            <table>
-              <caption>Change in balanced accuracy after permuting each feature</caption>
-              <thead><tr><th scope="col">Feature</th><th scope="col">Reference</th><th scope="col">Shifted</th></tr></thead>
-              <tbody>{check.sensitivities.map((item) => (
-                <tr key={item.feature}><th scope="row">{item.feature}</th><td>{points(item.delta_pp)}</td><td>{points(item.shifted_delta_pp)}</td></tr>
-              ))}</tbody>
-            </table>
-          </div>
-        </details>
+        <FeatureSensitivity items={check.sensitivities} />
       )}
       {(check.feature_shifts || prevalence.length > 0) && (
         <details className="preview">
@@ -230,9 +297,10 @@ export function AuditResults({ results, auditId }: { results: Results; auditId: 
         <ReportActions auditId={auditId} />
       </header>
       <section className="panel baseline-panel" aria-labelledby="reference-heading">
-        <div className="section-heading"><h2 id="reference-heading">Reference performance</h2></div>
-        <MetricStrip metrics={results.baseline} />
+        <div className="section-heading"><h2 id="reference-heading">Model performance</h2></div>
         {results.shifted && <ShiftSummary baseline={results.baseline} shifted={results.shifted} />}
+        {results.shifted && <h3 className="reference-metrics-heading">Reference metrics</h3>}
+        <MetricStrip metrics={results.baseline} showBalanced={!results.shifted} />
         <details className="preview"><summary>Inspect baseline confusion matrix</summary><ConfusionMatrix metrics={results.baseline} /></details>
       </section>
 
@@ -244,9 +312,8 @@ export function AuditResults({ results, auditId }: { results: Results; auditId: 
               const check = results.checks[id]
               const assessed = check.status === 'assessed'
               return (
-                <section className="panel check-panel" key={id}>
+                <section className="check-panel" key={id}>
                   <div className="check-heading">
-                    <div className="check-icon" aria-hidden="true">{checks[id].mark}</div>
                     <h3>{checks[id].label}</h3>
                     <span className={assessed ? 'status-tag assessed' : 'status-tag'}>{assessed ? 'Assessed' : 'Not assessed'}</span>
                   </div>
