@@ -6,33 +6,42 @@ import { Setup } from './Setup'
 import './styles.css'
 
 type Page = 'overview' | 'setup' | 'demo' | 'audit' | 'help'
-const count = Object.keys(checks).length
 
 function Overview({ navigate }: { navigate: (page: Page) => void }) {
   return (
     <>
       <section className="hero">
         <div className="hero-copy">
-          <p className="eyebrow"><span aria-hidden="true" /> MODEL RELIABILITY AUDIT</p>
-          <h1>Find the failures<br className="desktop-break" /> your score hides.</h1>
+          <h1>Find the failures your score hides.</h1>
           <p className="hero-description">Audit a trained classifier and see which features drive its predictions, how it handles new data, and where its errors are concentrated.</p>
           <div className="button-row">
-            <button className="button primary" type="button" onClick={() => navigate('setup')}>Audit a trained model <span aria-hidden="true">→</span></button>
-            <button className="button secondary" type="button" onClick={() => navigate('demo')}><span aria-hidden="true">▷</span> Try live demo</button>
+            <button className="button primary" type="button" onClick={() => navigate('setup')}>Audit a trained model</button>
+            <button className="button secondary" type="button" onClick={() => navigate('demo')}><span className="play-mark" aria-hidden="true" />Try live demo</button>
           </div>
         </div>
-        <div className="hero-workflow">
-          <div className="workflow-heading"><span className="workflow-mark" aria-hidden="true">⊙</span><h2>Audit workflow</h2></div>
-          <div className="workflow-step">
-            <span className="step-icon" aria-hidden="true">＋</span><div><strong>Model and evaluation data</strong><small>Trained ONNX model + labeled CSV</small></div>
-          </div>
-          <div className="workflow-step">
-            <span className="step-icon" aria-hidden="true">≋</span><div><strong>Controlled experiments</strong><small>Repeat predictions on the same model</small></div>
-          </div>
-          <div className="workflow-step">
-            <span className="step-icon" aria-hidden="true">≡</span><div><strong>Evidence report</strong><small>Metrics, findings and limitations</small></div>
-          </div>
-        </div>
+        <figure className="hero-workflow">
+          <figcaption>How the audit works</figcaption>
+          <ol className="workflow">
+            <li className="workflow-inputs">
+              <div className="workflow-node">
+                <span className="workflow-format">ONNX</span>
+                <strong>Trained model</strong>
+              </div>
+              <div className="workflow-node">
+                <span className="workflow-format">CSV</span>
+                <strong>Evaluation data</strong>
+              </div>
+            </li>
+            <li className="workflow-node workflow-experiment">
+              <span className="workflow-symbol" aria-hidden="true"><i /><i /><i /></span>
+              <div><strong>Controlled experiments</strong><small>Re-score the same model</small></div>
+            </li>
+            <li className="workflow-node workflow-output">
+              <span className="workflow-symbol report-symbol" aria-hidden="true"><i /><i /><i /></span>
+              <div><strong>Evidence report</strong><small>Scores, findings and limitations</small></div>
+            </li>
+          </ol>
+        </figure>
       </section>
 
       <section className="overview-checks">
@@ -220,7 +229,7 @@ function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer"><span aria-hidden="true" /><span>Local workspace</span></div>
+        <div className="sidebar-footer"><span aria-hidden="true" /><span>Local CPU evaluation</span></div>
       </aside>
       <main id="main-content" className="main" tabIndex={-1} ref={main}>
         {startError && <div className="panel error-panel start-error" role="alert">{startError}</div>}
@@ -232,7 +241,6 @@ function App() {
           setAttempt((value) => value + 1)
         }} navigate={navigate} />}
         {page === 'help' && <Help />}
-        {page === 'overview' && <footer className="main-footer"><span>ShortcutHunter</span><span>{count} reliability checks · Local CPU evaluation</span></footer>}
       </main>
     </div>
   )

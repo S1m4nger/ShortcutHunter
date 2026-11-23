@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { api, type AuditInput, type Dataset, type Model, type Provenance, type Tensor } from './api'
+import './setup.css'
 
 interface UploadCardProps {
   label: string
@@ -13,6 +14,7 @@ interface UploadCardProps {
 }
 
 function UploadCard({ label, description, extension, name, detail, disabled, upload, remove }: UploadCardProps) {
+  const inputId = useId()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -29,23 +31,38 @@ function UploadCard({ label, description, extension, name, detail, disabled, upl
   }
 
   return (
-    <div className="upload-card">
-      <span className="file-tag">{extension.slice(1).toUpperCase()}</span>
+    <div className="setup-upload" data-uploaded={name !== undefined}>
+      <div className="setup-upload-type">
+        <span className="setup-file-tag">{extension.slice(1).toUpperCase()}</span>
+        {remove && <span>Optional</span>}
+      </div>
       <h3>{label}</h3>
-      <p>{description}</p>
-      {name && <div className="uploaded" role="status"><strong>{name}</strong>{detail && <small>{detail}</small>}</div>}
-      <input className="file-input" type="file" aria-label={label} accept={extension}
-        disabled={pending || disabled} onChange={(event) => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ''
-          if (file) void accept(file)
-        }} />
-      {pending && <p role="status">Uploading and validating…</p>}
+      <p id={`${inputId}-description`}>{description}</p>
+      <div className="setup-file-status" role="status">
+        {pending ? <p>Uploading and validating…</p> : name && (
+          <div className="setup-uploaded">
+            <span aria-hidden="true">✓</span>
+            <div><strong>{name}</strong>{detail && <small>{detail}</small>}</div>
+          </div>
+        )}
+      </div>
+      <div className="setup-upload-actions">
+        <input className="sr-only setup-file-input" id={inputId} type="file"
+          aria-label={label} aria-describedby={`${inputId}-description`} accept={extension}
+          disabled={pending || disabled} onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void accept(file)
+          }} />
+        <label className="setup-file-select" htmlFor={inputId}>
+          {name ? 'Replace file' : 'Choose file'} <span aria-hidden="true">↑</span>
+        </label>
+        {name && remove && <button className="text-button" type="button" onClick={() => {
+          setError('')
+          remove()
+        }} disabled={pending || disabled}>Remove shifted CSV</button>}
+      </div>
       {error && <p className="inline-error" role="alert">{error}</p>}
-      {name && remove && <button className="text-button" type="button" onClick={() => {
-        setError('')
-        remove()
-      }} disabled={pending || disabled}>Remove shifted CSV</button>}
     </div>
   )
 }
@@ -103,6 +120,15 @@ export function Setup({ start, busy, active }: SetupProps) {
   const completedMapping = slots > 0 && selectedFeatures.length === slots && new Set(selectedFeatures).size === slots
   const ready = model && evaluation && target && completedMapping && outputs.some((tensor) => tensor.name === output) && shiftedCompatible
 
+  let footerMessage = 'Choose the trained model and its reference dataset.'
+  if (uploads > 0) {
+    footerMessage = 'Validating files…'
+  } else if (ready) {
+    footerMessage = 'The inputs are ready for audit.'
+  } else if (model && evaluation) {
+    footerMessage = shiftedCompatible ? 'Complete the input mapping to run the audit.' : 'Check the shifted dataset columns.'
+  }
+
   async function trackUpload(action: () => Promise<void>) {
     setUploads((count) => count + 1)
     try {
@@ -129,14 +155,14 @@ export function Setup({ start, busy, active }: SetupProps) {
   }
 
   return (
-    <section hidden={!active}>
+    <section className="setup-page" hidden={!active}>
       <div className="page-heading"><h1>New audit</h1><p>Upload a trained ONNX classifier and the labeled CSV you want to evaluate.</p></div>
       <form onSubmit={submit} className="setup-form">
-        <section className="panel">
+        <section className="panel setup-inputs">
           <div className="section-heading"><h2>Audit inputs</h2><p>Use numeric, model-ready features. Target and group columns may contain text.</p></div>
           <div className="upload-grid">
             <UploadCard label="Trained model" description="Self-contained ONNX binary classifier." extension=".onnx" name={model?.filename}
-              detail={model ? `${slots} input features` : undefined} disabled={busy}
+              detail={model ? `${slots} input ${slots === 1 ? 'feature' : 'features'}` : undefined} disabled={busy}
               upload={(file) => trackUpload(async () => {
                 const uploaded = await api.model(file)
                 setModel(uploaded)
@@ -155,7 +181,7 @@ export function Setup({ start, busy, active }: SetupProps) {
                 setUnavailable([])
                 setProvenance('unknown')
               })} />
-            <UploadCard label="Shifted dataset" description="Optional labeled CSV from another period or environment." extension=".csv" name={shifted?.filename}
+            <UploadCard label="Shifted dataset" description="Labeled CSV from another period or environment." extension=".csv" name={shifted?.filename}
               detail={shifted ? `${shifted.rows.toLocaleString()} rows` : undefined} disabled={busy}
               upload={(file) => trackUpload(async () => setShifted(await api.dataset(file)))}
               remove={() => setShifted(undefined)} />
@@ -166,7 +192,7 @@ export function Setup({ start, busy, active }: SetupProps) {
         {model && evaluation && (
           <section className="panel setup-mapping">
             <div className="section-heading"><h2>Input mapping</h2><p>Match the CSV to the feature order your model expects.</p></div>
-            <div className="field-grid">
+            <div className="field-grid setup-model-fields">
               <label>Target column
                 <select required value={target} onChange={(event) => {
                   const name = event.currentTarget.value
@@ -191,12 +217,14 @@ export function Setup({ start, busy, active }: SetupProps) {
                 </select>
               </label>
             </div>
-            <fieldset>
+            <fieldset className="setup-feature-fields">
               <legend>Model features in order</legend>
-              <p className="muted">{selectedFeatures.length} of {slots} mapped</p>
-              {numericColumns.length === slots && slots > 0 && target && (
-                <button className="text-button" type="button" onClick={() => setFeatures(numericColumns.map(({ name }) => name))}>Use CSV column order</button>
-              )}
+              <div className="setup-mapping-status">
+                <p className="muted">{selectedFeatures.length} of {slots} mapped</p>
+                {numericColumns.length === slots && slots > 0 && target && (
+                  <button className="button secondary" type="button" onClick={() => setFeatures(numericColumns.map(({ name }) => name))}>Use CSV column order</button>
+                )}
+              </div>
               <div className="field-grid">
                 {Array.from({ length: slots }, (_, index) => (
                   <label key={index}>Input {index + 1}
@@ -215,30 +243,34 @@ export function Setup({ start, busy, active }: SetupProps) {
               </div>
             </fieldset>
             {!shiftedCompatible && <p className="inline-error" role="alert">The shifted dataset must contain the target and all mapped feature columns.</p>}
-            <details className="preview">
+            <details className="preview setup-optional">
               <summary>Optional checks</summary>
               <div className="optional-grid">
                 <fieldset>
                   <legend>Group columns</legend>
-                  <p className="muted">Compare error rates across values of the selected columns.</p>
-                  {evaluation.columns.filter(({ name }) => name !== target).map(({ name }) => (
-                    <label className="check-field" key={name}><input type="checkbox" checked={groups.includes(name)} onChange={() => setGroups((values) => toggle(values, name))} />{name}</label>
-                  ))}
+                  <p className="muted">Compare performance across groups such as regions or customer segments.</p>
+                  <div className="setup-check-options">
+                    {evaluation.columns.filter(({ name }) => name !== target).map(({ name }) => (
+                      <label className="check-field" key={name}><input type="checkbox" checked={groups.includes(name)} onChange={() => setGroups((values) => toggle(values, name))} />{name}</label>
+                    ))}
+                  </div>
                 </fieldset>
                 <fieldset>
                   <legend>Features unavailable at prediction time</legend>
-                  <p className="muted">Select mapped features that are only known later.</p>
+                  <p className="muted">Flag inputs that become known after the model makes its prediction. For a prediction made before a call, select the call duration.</p>
                   {selectedFeatures.length === 0 && <p className="muted">Map at least one feature to enable this selection.</p>}
-                  {selectedFeatures.map((name) => (
-                    <label className="check-field" key={name}><input type="checkbox" checked={unavailable.includes(name)} onChange={() => setUnavailable((values) => toggle(values, name))} />{name}</label>
-                  ))}
+                  <div className="setup-check-options">
+                    {selectedFeatures.map((name) => (
+                      <label className="check-field" key={name}><input type="checkbox" checked={unavailable.includes(name)} onChange={() => setUnavailable((values) => toggle(values, name))} />{name}</label>
+                    ))}
+                  </div>
                 </fieldset>
               </div>
             </details>
           </section>
         )}
         <div className="form-footer">
-          {!ready && <p className="muted">Upload the model and reference CSV, then complete the input mapping.</p>}
+          <p className="muted" role="status">{footerMessage}</p>
           <button className="button primary" type="submit" disabled={!ready || busy || uploads > 0}>Run audit <span aria-hidden="true">→</span></button>
         </div>
       </form>

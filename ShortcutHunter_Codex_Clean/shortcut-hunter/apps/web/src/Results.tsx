@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Check, type CheckId, type Finding, type Metrics, type Results } from './api'
+import './report.css'
 
 export const checks: Record<CheckId, { label: string; description: string; mark: string }> = {
   data_leakage: { label: 'Data leakage', description: 'Look for signals that would be unavailable at prediction time.', mark: '↗' },
@@ -11,29 +12,57 @@ export const checks: Record<CheckId, { label: string; description: string; mark:
 const checkIds = Object.keys(checks) as CheckId[]
 
 const metricNames = {
-  accuracy: 'Accuracy',
   balanced_accuracy: 'Balanced accuracy',
+  accuracy: 'Accuracy',
   f1_macro: 'Macro F1',
 }
 
+const metricKeys = Object.keys(metricNames) as (keyof typeof metricNames)[]
 const percent = (value: number | null | undefined) => value == null ? 'Unavailable' : `${(value * 100).toFixed(1)}%`
-const points = (value: number | undefined) => value == null ? 'Unavailable' : `${value > 0 ? '+' : ''}${value.toFixed(1)} pp`
+const points = (value: number | null | undefined) => value == null ? 'Unavailable' : `${value > 0 ? '+' : ''}${value.toFixed(1)} pp`
 
 function MetricStrip({ metrics }: { metrics: Metrics }) {
   return (
-    <dl className="metric-strip">
-      {(Object.keys(metricNames) as (keyof typeof metricNames)[]).map((key) => (
-        <div key={key}><dt>{metricNames[key]}</dt><dd>{percent(metrics[key])}</dd></div>
+    <dl className="report-metrics">
+      {metricKeys.map((key) => (
+        <div key={key} className={key === 'balanced_accuracy' ? 'report-metric report-metric-primary' : 'report-metric'}>
+          <dt>{metricNames[key]}</dt>
+          <dd>{percent(metrics[key])}</dd>
+        </div>
       ))}
-      <div><dt>Evaluated rows</dt><dd>{metrics.rows.toLocaleString()}</dd></div>
+      <div className="report-metric"><dt>Evaluated rows</dt><dd>{metrics.rows.toLocaleString()}</dd></div>
     </dl>
+  )
+}
+
+function ShiftSummary({ baseline, shifted }: { baseline: Metrics; shifted: Metrics }) {
+  const referenceScore = baseline.balanced_accuracy
+  const shiftedScore = shifted.balanced_accuracy
+  const delta = referenceScore == null || shiftedScore == null ? null : (shiftedScore - referenceScore) * 100
+
+  return (
+    <details className="report-shift">
+      <summary>
+        <span className="report-shift-title">Compare reference and shifted datasets</span>
+        <span className="report-shift-scores">
+          <span>Reference <strong>{percent(referenceScore)}</strong></span>
+          <span>Shifted <strong>{percent(shiftedScore)}</strong></span>
+          {delta != null && (
+            <span className={delta < 0 ? 'report-negative' : undefined}>
+              Change <strong>{points(delta)}</strong>
+            </span>
+          )}
+        </span>
+      </summary>
+      <Comparison baseline={baseline} comparison={shifted} labels={['Reference', 'Shifted']} />
+    </details>
   )
 }
 
 function Comparison({ baseline, comparison, labels }: { baseline: Metrics; comparison: Metrics; labels: [string, string] }) {
   return (
     <div className="comparison">
-      {(Object.keys(metricNames) as (keyof typeof metricNames)[]).map((key) => (
+      {metricKeys.map((key) => (
         <div className="comparison-metric" key={key}>
           <h4>{metricNames[key]}</h4>
           {[baseline, comparison].map((metrics, index) => (
@@ -194,24 +223,22 @@ export function AuditResults({ results, auditId }: { results: Results; auditId: 
   return (
     <article className="report">
       <header className="page-heading report-heading">
-        <div><h1>Audit report</h1><p>{covered} of {checkIds.length} checks assessed · {results.baseline.rows.toLocaleString()} reference rows</p></div>
+        <div>
+          <h1>Audit report</h1>
+          <p>{covered} of {checkIds.length} checks assessed</p>
+        </div>
         <ReportActions auditId={auditId} />
       </header>
-      <section className="panel baseline-panel">
-        <div className="section-heading"><h2>Reference performance</h2><p>Metrics from the trained model on the labeled reference dataset.</p></div>
+      <section className="panel baseline-panel" aria-labelledby="reference-heading">
+        <div className="section-heading"><h2 id="reference-heading">Reference performance</h2></div>
         <MetricStrip metrics={results.baseline} />
-        {results.shifted && (
-          <details className="preview">
-            <summary>Compare reference and shifted datasets</summary>
-            <Comparison baseline={results.baseline} comparison={results.shifted} labels={['Reference', 'Shifted']} />
-          </details>
-        )}
+        {results.shifted && <ShiftSummary baseline={results.baseline} shifted={results.shifted} />}
         <details className="preview"><summary>Inspect baseline confusion matrix</summary><ConfusionMatrix metrics={results.baseline} /></details>
       </section>
 
       <div className="report-grid">
         <section aria-labelledby="evidence-heading">
-          <div className="section-heading"><h2 id="evidence-heading">Audit evidence</h2><p>Open any finding to review the experiment and its limits.</p></div>
+          <div className="section-heading"><h2 id="evidence-heading">Audit evidence</h2></div>
           <div className="check-list">
             {checkIds.map((id) => {
               const check = results.checks[id]
@@ -223,15 +250,22 @@ export function AuditResults({ results, auditId }: { results: Results; auditId: 
                     <h3>{checks[id].label}</h3>
                     <span className={assessed ? 'status-tag assessed' : 'status-tag'}>{assessed ? 'Assessed' : 'Not assessed'}</span>
                   </div>
-                  {check.reason && <p>{check.reason}</p>}
-                  {!assessed && !check.reason && <p>Required evidence was unavailable.</p>}
-                  {assessed && check.findings.length === 0 && <p>No findings met the documented threshold for this check.</p>}
-                  {check.findings.map((finding, index) => (
-                    <details className="finding" key={`${finding.title}-${index}`}>
-                      <summary><span>{finding.title}</span><span className={`severity ${finding.severity}`}>{finding.severity}</span></summary>
-                      <FindingDetail finding={finding} checkId={id} />
-                    </details>
-                  ))}
+                  {check.reason && <p className="report-check-note">{check.reason}</p>}
+                  {!assessed && !check.reason && <p className="report-check-note">Required evidence was unavailable.</p>}
+                  {assessed && check.findings.length === 0 && <p className="report-check-note">No findings met the documented threshold for this check.</p>}
+                  {check.findings.length > 0 && (
+                    <div className="report-findings">
+                      {check.findings.map((finding, index) => (
+                        <details className="finding" key={`${finding.title}-${index}`}>
+                          <summary>
+                            <span>{finding.title}</span>
+                            <span className={`severity ${finding.severity}`}>{finding.severity}</span>
+                          </summary>
+                          <FindingDetail finding={finding} checkId={id} />
+                        </details>
+                      ))}
+                    </div>
+                  )}
                   <CheckEvidence check={check} />
                 </section>
               )
