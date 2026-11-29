@@ -9,7 +9,8 @@ from google.protobuf.message import DecodeError
 from onnx import AttributeProto, TensorProto
 from onnx.onnx_cpp2py_export.checker import ValidationError
 
-MAX_FEATURES = 64
+from ..domain import MAX_FEATURES, InvalidInput
+
 MAX_MODEL_BYTES = 10 * 1024 * 1024
 BATCH_ROWS = 512
 OPERATORS = {
@@ -22,10 +23,6 @@ OPERATORS = {
     "ai.onnx.ml": {"LinearClassifier", "TreeEnsembleClassifier"},
 }
 LABEL_TYPES = {"tensor(int64)", "tensor(int32)", "tensor(string)", "tensor(bool)"}
-
-
-class InvalidInput(ValueError):
-    """Input that can be corrected by the caller."""
 
 
 def validate_tensor(tensor):
@@ -110,6 +107,18 @@ def is_label_output(output):
         output.type in LABEL_TYPES and isinstance(output.shape, list) and len(output.shape) == 1
         and not isinstance(output.shape[0], int)
     )
+
+
+class OnnxClassifier:
+    def __init__(self, model_bytes):
+        self.session = load_session(model_bytes)
+        self.feature_width = self.session.get_inputs()[0].shape[1]
+        self.label_outputs = [
+            output.name for output in self.session.get_outputs() if is_label_output(output)
+        ]
+
+    def predict(self, label_output, values):
+        return predict(self.session, label_output, values)
 
 
 def inspect(model_bytes):

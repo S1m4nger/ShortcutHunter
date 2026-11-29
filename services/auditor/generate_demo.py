@@ -9,7 +9,7 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-from model import load_session, predict
+from model_audit.adapters.onnx_classifier import load_session, predict
 
 FEATURES = ["purchase_signal", "refund_processed", "campaign_code"]
 LABEL = "returned"

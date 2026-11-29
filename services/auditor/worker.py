@@ -7,8 +7,10 @@ import sys
 
 import numpy.ma  # NumPy loads this lazily when comparing unique values.
 
-from audit import run_audit
-from model import MAX_MODEL_BYTES, InvalidInput, inspect
+from model_audit.adapters.csv_dataset import read_dataset
+from model_audit.adapters.onnx_classifier import MAX_MODEL_BYTES, OnnxClassifier, inspect
+from model_audit.application import run_audit
+from model_audit.domain import InvalidInput
 from sandbox import restrict_process
 
 MAX_CONFIG_BYTES = 16 * 1024
@@ -41,7 +43,10 @@ def main():
             config = json.loads(read_frame(MAX_CONFIG_BYTES))
             evaluation = read_frame(MAX_MODEL_BYTES)
             shifted = read_frame(MAX_MODEL_BYTES)
-            result = run_audit(model_bytes, evaluation, shifted or None, config)
+            result = run_audit(
+                model_bytes, evaluation, shifted or None, config,
+                load_classifier=OnnxClassifier, read_cohort=read_dataset,
+            )
     except (InvalidInput, json.JSONDecodeError) as error:
         message = str(error) if isinstance(error, InvalidInput) else "The configuration is not valid JSON."
         result = {"error": {"code": "invalid_model" if sys.argv[1] == "inspect" else "invalid_audit",

@@ -1,4 +1,4 @@
-package main
+package httpapi
 
 import (
 	"bufio"
@@ -44,11 +44,6 @@ type modelInfo struct {
 	Filename string          `json:"filename"`
 	Inputs   json.RawMessage `json:"inputs"`
 	Outputs  json.RawMessage `json:"outputs"`
-}
-
-type modelSignature struct {
-	Inputs  json.RawMessage `json:"inputs"`
-	Outputs json.RawMessage `json:"outputs"`
 }
 
 func (s *api) receiveUpload(w http.ResponseWriter, r *http.Request, extension string) (string, string, error) {
@@ -273,31 +268,9 @@ func (s *api) uploadModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer model.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.auditorURL+"/inspect", model)
-	if err != nil {
-		writeError(w, r, http.StatusBadGateway, "auditor_unavailable", "Could not start model inspection.")
-		return
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-Request-ID", requestID(r))
-	response, err := s.client.Do(req)
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			writeError(w, r, http.StatusGatewayTimeout, "inspection_timeout", "Model inspection timed out.")
-		} else {
-			writeError(w, r, http.StatusBadGateway, "auditor_unavailable", "Could not reach the auditor.")
-		}
-		return
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		status, problem := auditorProblem(response)
+	signature, status, problem := s.inspector.Inspect(ctx, model, requestID(r))
+	if problem != nil {
 		writeError(w, r, status, problem.Code, problem.Message)
-		return
-	}
-	var signature modelSignature
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1024*1024)).Decode(&signature); err != nil || len(signature.Inputs) == 0 || len(signature.Outputs) == 0 {
-		writeError(w, r, http.StatusBadGateway, "invalid_auditor_response", "The auditor returned an invalid model signature.")
 		return
 	}
 	id := newID()

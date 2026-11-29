@@ -1,1 +1,53 @@
-/ShortcutHunter_Codex_Clean/local-codex/
+# Dependencies and generated outputs
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+coverage/
+.pytest_cache/
+playwright-report/
+test-results/
+
+# Secrets and local runtime data
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+storage/
+uploads/
+reports/
+artifacts/
+*.log
+
+# Local development tools and private notes
+AGENTS.md
+.agents/
+.agent/
+.codex/
+.codex-prompts/
+.codex.json
+.codex.md
+.claude/
+.cursor/
+.windsurf/
+.aider*
+.mcp.json
+prompts/
+local-codex/
+.local-work/
+.aws/
+graphify-out/
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local planning notes (not application docs)
+LOCAL_NOTES.md

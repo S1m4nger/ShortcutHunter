@@ -1,3 +1,5 @@
+name: shortcut-hunter
+
 services:
   auditor:
     build: ./services/auditor

@@ -16,7 +16,8 @@ RUN if ! ldconfig -p | grep -q 'libseccomp.so.2'; then \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py worker.py model.py sandbox.py audit.py generate_demo.py ./
+COPY app.py worker.py sandbox.py generate_demo.py ./
+COPY model_audit ./model_audit
 RUN python generate_demo.py /demo
 
 USER 10001:10001

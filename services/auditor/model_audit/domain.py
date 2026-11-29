@@ -1,16 +1,12 @@
-"""Measure reliability of one frozen classifier across data and perturbations."""
+"""Validation, metrics, and finding rules for a binary classifier audit."""
 
-import csv
-import hashlib
-import io
 import re
 from collections import Counter
 
 import numpy as np
 from numpy.random import default_rng
 
-from model import MAX_FEATURES, InvalidInput, is_label_output, load_session, predict
-
+MAX_FEATURES = 64
 MAX_ROWS = 30_000
 MAX_COLUMNS = 256
 MAX_GROUP_COLUMNS = 8
@@ -33,6 +29,10 @@ THRESHOLDS = {
 LEAK_NAME = re.compile(r"(^|_)(target|label|outcome|ground_truth|post_outcome|refund_processed)(_|$)", re.I)
 
 
+class InvalidInput(ValueError):
+    """Input that can be corrected by the caller."""
+
+
 def columns(config, name, maximum):
     value = config.get(name, [])
     if not isinstance(value, list) or len(value) > maximum:
@@ -43,7 +43,7 @@ def columns(config, name, maximum):
     return value
 
 
-def audit_config(config, session):
+def audit_config(config, feature_width, label_outputs):
     if not isinstance(config, dict):
         raise InvalidInput("The audit configuration must be a JSON object.")
     target = config.get("target")
@@ -56,11 +56,11 @@ def audit_config(config, session):
     if (not isinstance(target, str) or not 1 <= len(target) <= MAX_COLUMN_NAME_LENGTH
             or target in features or target in groups):
         raise InvalidInput("Select a target that is separate from model features and subgroup columns.")
-    if len(features) != session.get_inputs()[0].shape[1]:
+    if len(features) != feature_width:
         raise InvalidInput("Feature column count must match the model input width.")
     if not set(unavailable).issubset(features):
         raise InvalidInput("Unavailable columns must be mapped model features.")
-    if not any(output.name == label_output and is_label_output(output) for output in session.get_outputs()):
+    if not isinstance(label_output, str) or label_output not in label_outputs:
         raise InvalidInput("Choose a model output with a single class label per row.")
     if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
         raise InvalidInput("Seed must be a nonnegative 32-bit integer.")
@@ -75,56 +75,6 @@ def audit_config(config, session):
         "evaluation_provenance": provenance,
         "seed": seed,
     }
-
-
-def read_dataset(data, mapping, cohort, include_groups):
-    labels = []
-    features = mapping["feature_columns"]
-    group_names = mapping["group_columns"] if include_groups else []
-    groups = {name: [] for name in group_names}
-    values = np.empty((MAX_ROWS, len(features)), dtype=np.float32)
-    try:
-        with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(stream, strict=True)
-            header = next(reader, [])
-            if (not header or len(header) > MAX_COLUMNS or len(set(header)) != len(header)
-                    or any(not 1 <= len(name) <= MAX_COLUMN_NAME_LENGTH for name in header)):
-                raise InvalidInput(f"{cohort} CSV needs 1–{MAX_COLUMNS} unique names of up to {MAX_COLUMN_NAME_LENGTH} characters.")
-            positions = {name: index for index, name in enumerate(header)}
-            required = list(dict.fromkeys([mapping["target"], *features, *group_names]))
-            missing = [name for name in required if name not in positions]
-            if missing:
-                raise InvalidInput(f"{cohort} CSV is missing required columns: {', '.join(missing)}.")
-            indices = [positions[name] for name in features]
-            target = positions[mapping["target"]]
-            for row in reader:
-                if not row:
-                    continue
-                index = len(labels)
-                if index == MAX_ROWS:
-                    raise InvalidInput(f"{cohort} CSV exceeds {MAX_ROWS:,} records.")
-                if len(row) != len(header):
-                    raise InvalidInput(f"{cohort} CSV record {reader.line_num} has the wrong number of fields.")
-                label = row[target]
-                if not label or len(label) > 100:
-                    raise InvalidInput(f"{cohort} CSV record {reader.line_num} has an empty or long label.")
-                try:
-                    values[index] = [float(row[position]) for position in indices]
-                except (ValueError, OverflowError) as error:
-                    raise InvalidInput(f"{cohort} CSV record {reader.line_num} has nonnumeric model input.") from error
-                labels.append(label)
-                for name in group_names:
-                    value = row[positions[name]]
-                    if len(value) > 100:
-                        raise InvalidInput(f"{cohort} CSV subgroup values cannot exceed 100 characters.")
-                    groups[name].append(value)
-    except (csv.Error, UnicodeError) as error:
-        raise InvalidInput(f"{cohort} dataset is not valid UTF-8 CSV.") from error
-    if not labels:
-        raise InvalidInput(f"{cohort} CSV needs at least one data row.")
-    if not np.isfinite(values[:len(labels)]).all():
-        raise InvalidInput(f"{cohort} CSV model inputs must be finite float32 values.")
-    return values[:len(labels)], np.asarray(labels), groups
 
 
 def metrics(labels, predicted, classes):
@@ -151,8 +101,8 @@ def metrics(labels, predicted, classes):
     }
 
 
-def score(session, mapping, values, labels, classes):
-    predictions = predict(session, mapping["label_output"], values)
+def score(predict_labels, values, labels, classes):
+    predictions = predict_labels(values)
     if not set(np.unique(predictions)).issubset(classes):
         raise InvalidInput("Model predictions contain a class label absent from the reference target column.")
     return predictions, metrics(labels, predictions, classes)
@@ -177,14 +127,14 @@ def not_assessed(reason):
     return {"status": "not_assessed", "findings": [], "reason": reason}
 
 
-def permutation_scores(session, mapping, values, labels, classes, baseline, shifted):
+def permutation_scores(predict_labels, mapping, values, labels, classes, baseline, shifted):
     payload = []
     rng = default_rng(mapping["seed"])
     changed = values.copy()
     for index, name in enumerate(mapping["feature_columns"]):
         if np.min(values[:, index]) == np.max(values[:, index]):
             continue
-        comparisons = shuffled_scores(session, mapping, values, labels, classes, changed, index, rng)
+        comparisons = shuffled_scores(predict_labels, values, labels, classes, changed, index, rng)
         changed[:, index] = values[:, index]
         comparison = comparisons[PERMUTATION_RUNS // 2]
         effect = {
@@ -196,7 +146,7 @@ def permutation_scores(session, mapping, values, labels, classes, baseline, shif
             shifted_values, shifted_labels, shifted_baseline = shifted
             if shifted_baseline["balanced_accuracy"] is not None:
                 shifted_scores = shuffled_scores(
-                    session, mapping, shifted_values, shifted_labels, classes,
+                    predict_labels, shifted_values, shifted_labels, classes,
                     shifted_values.copy(), index, rng,
                 )
                 effect["shifted_delta_pp"] = pp(shifted_baseline, shifted_scores[PERMUTATION_RUNS // 2])
@@ -204,11 +154,11 @@ def permutation_scores(session, mapping, values, labels, classes, baseline, shif
     return payload
 
 
-def shuffled_scores(session, mapping, values, labels, classes, changed, index, rng):
+def shuffled_scores(predict_labels, values, labels, classes, changed, index, rng):
     comparisons = []
     for _ in range(PERMUTATION_RUNS):
         changed[:, index] = rng.permutation(values[:, index])
-        _, comparison = score(session, mapping, changed, labels, classes)
+        _, comparison = score(predict_labels, changed, labels, classes)
         comparisons.append(comparison)
     return sorted(comparisons, key=lambda result: result["balanced_accuracy"])
 
@@ -348,41 +298,11 @@ def subgroup_check(groups, labels, predictions, classes):
                     total_flagged_groups=len(findings))
 
 
-def run_audit(model_bytes, evaluation, shifted_data, config):
-    session = load_session(model_bytes)
-    mapping = audit_config(config, session)
-    values, labels, groups = read_dataset(evaluation, mapping, "Reference", include_groups=True)
-    classes = np.unique(labels).tolist()
-    if len(classes) != 2:
-        raise InvalidInput("The reference target must contain exactly two classes.")
-    predicted, baseline = score(session, mapping, values, labels, classes)
-    shifted = None
-    if shifted_data is not None:
-        other_values, other_labels, _ = read_dataset(shifted_data, mapping, "Shifted", include_groups=False)
-        if not set(np.unique(other_labels)).issubset(classes):
-            raise InvalidInput("The shifted target contains a class absent from the reference target.")
-        _, comparison = score(session, mapping, other_values, other_labels, classes)
-        shifted = other_values, other_labels, comparison
-
+def provenance_limitations(provenance):
     limitations = ["This audit describes the supplied evaluation data and the observed model responses."]
-    if mapping["evaluation_provenance"] != "held_out":
+    if provenance != "held_out":
         reason = ("The reference evaluation rows were marked as used in training."
-                  if mapping["evaluation_provenance"] == "seen_in_training"
+                  if provenance == "seen_in_training"
                   else "Whether the reference evaluation rows were held out is unknown.")
         limitations.append(f"{reason} Baseline performance may be optimistic.")
-    effects = permutation_scores(session, mapping, values, labels, classes, baseline, shifted)
-    leakage, shortcuts = feature_checks(mapping, values, labels, classes, baseline, effects)
-    checks = {"data_leakage": leakage, "shortcut_learning": shortcuts,
-              "distribution_shift": shift_check(mapping, values, baseline, shifted),
-              "hidden_failures": subgroup_check(groups, labels, predicted, classes)}
-    result = {
-        "model": {"sha256": hashlib.sha256(model_bytes).hexdigest()},
-        "input_mapping": mapping,
-        "baseline": baseline,
-        "checks": checks,
-        "limitations": limitations,
-        "thresholds": THRESHOLDS,
-    }
-    if shifted is not None:
-        result["shifted"] = shifted[2]
-    return result
+    return limitations

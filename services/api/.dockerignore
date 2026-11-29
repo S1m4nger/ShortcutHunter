@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+storage/
+uploads/
+*.db
+*.sqlite*
